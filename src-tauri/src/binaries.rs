@@ -3,8 +3,10 @@ use std::{
     env,
     ffi::OsStr,
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::Command,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::Manager;
 
@@ -276,11 +278,49 @@ pub fn embedded_cookies_path(app: &tauri::AppHandle) -> Option<PathBuf> {
         .map(|dir| dir.join("auth/youtube-cookies.txt"))
 }
 
+pub(crate) fn valid_youtube_session(content: &str) -> bool {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let mut login_info = false;
+    let mut auth_cookie = false;
+    for line in content.lines() {
+        let fields = line
+            .trim_start_matches("#HttpOnly_")
+            .split('\t')
+            .collect::<Vec<_>>();
+        let [domain, _, "/", _, expiration, name, value] = fields.as_slice() else {
+            continue;
+        };
+        if !matches!(*domain, ".youtube.com" | "youtube.com" | "www.youtube.com")
+            || value.is_empty()
+            || !expiration
+                .parse::<u64>()
+                .is_ok_and(|seconds| seconds == 0 || seconds > now)
+        {
+            continue;
+        }
+        login_info |= *name == "LOGIN_INFO";
+        auth_cookie |= matches!(*name, "SAPISID" | "__Secure-1PAPISID" | "__Secure-3PAPISID");
+    }
+    login_info && auth_cookie
+}
+
+fn embedded_session(app: &tauri::AppHandle) -> Option<String> {
+    let content = fs::read_to_string(embedded_cookies_path(app)?).ok()?;
+    valid_youtube_session(&content).then_some(content)
+}
+
+pub(crate) fn has_embedded_session(app: &tauri::AppHandle) -> bool {
+    embedded_session(app).is_some()
+}
+
 pub fn add_authentication(
     app: &tauri::AppHandle,
     command: &mut tokio::process::Command,
     browser: Option<&str>,
-) -> Result<Option<tempfile::NamedTempFile>, String> {
+) -> Result<Option<tempfile::TempPath>, String> {
     add_authentication_with(app, command, browser, true)
 }
 
@@ -291,17 +331,17 @@ pub fn add_authentication_with(
     command: &mut tokio::process::Command,
     browser: Option<&str>,
     use_browser: bool,
-) -> Result<Option<tempfile::NamedTempFile>, String> {
-    if let Some(path) = embedded_cookies_path(app).filter(|path| path.is_file()) {
+) -> Result<Option<tempfile::TempPath>, String> {
+    if let Some(content) = embedded_session(app) {
         // A session saved by the built-in login window is the one the user just
         // confirmed, so it wins over a browser whose cookie database may be locked.
         let mut cookies = tempfile::NamedTempFile::new()
             .map_err(|_| "无法创建临时 YouTube 会话文件。".to_string())?;
-        let mut saved_cookies = fs::File::open(path)
-            .map_err(|_| "无法读取已保存的 YouTube 登录状态。".to_string())?;
-        std::io::copy(&mut saved_cookies, cookies.as_file_mut())
+        cookies
+            .write_all(content.as_bytes())
             .map_err(|_| "无法复制本地 YouTube 登录状态。".to_string())?;
-        command.arg("--cookies").arg(cookies.path());
+        let cookies = cookies.into_temp_path();
+        command.arg("--cookies").arg(&cookies);
         return Ok(Some(cookies));
     }
     if let Some(browser) = browser.filter(|_| use_browser) {
@@ -338,6 +378,6 @@ pub fn environment_info(app: &tauri::AppHandle) -> EnvironmentInfo {
         ffprobe_available: ffprobe.is_some(),
         yt_dlp_version: ytdlp_version(app),
         ffmpeg_version: binary_version(ffmpeg.as_deref(), &["-version"]),
-        embedded_login: embedded_cookies_path(app).is_some_and(|path| path.is_file()),
+        embedded_login: has_embedded_session(app),
     }
 }

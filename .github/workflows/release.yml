@@ -90,6 +90,9 @@ jobs:
       - name: Build Tauri bundles for Windows
         run: npm run tauri build
 
+      - name: Test Windows login session
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml --lib --features tauri/custom-protocol youtube_session_tests
+
       - name: Collect Windows installers
         shell: pwsh
         run: |

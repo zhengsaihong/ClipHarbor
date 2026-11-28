@@ -66,7 +66,7 @@ fn playlist_url(input: &str) -> String {
         .unwrap_or_else(|| input.to_string())
 }
 
-fn canonical_video_url(input: &str) -> String {
+pub(crate) fn canonical_video_url(input: &str) -> String {
     let Ok(parsed) = Url::parse(input) else {
         return input.to_string();
     };
@@ -114,12 +114,15 @@ fn friendly_error(stderr: &str, browser_enabled: bool) -> String {
     if lower.contains("sign in to confirm")
         || lower.contains("not a bot")
         || lower.contains("login required")
+        || lower.contains("login details are needed")
+        || lower.contains("account cookies are no longer valid")
         || lower.contains("cookies-from-browser")
     {
         return if browser_enabled {
             "YouTube 登录状态已失效，或当前账号没有访问权限。请重新登录 YouTube。".to_string()
         } else {
-            "此视频需要登录后访问。请在设置中选择一个已经登录 YouTube 的浏览器。".to_string()
+            "此视频需要登录后访问。请使用内置 YouTube 登录，或在设置中选择已登录的浏览器。"
+                .to_string()
         };
     }
     if lower.contains("private video") || lower.contains("members-only") {
@@ -307,8 +310,7 @@ pub async fn parse_video(
         Err(ParseFailure::CookieStore) if !request.skip_auth && request.browser.is_some() => {
             let mut retry = request;
             retry.browser = None;
-            retry.skip_auth =
-                !binaries::embedded_cookies_path(app).is_some_and(|path| path.is_file());
+            retry.skip_auth = !binaries::has_embedded_session(app);
             parse_video_once(app, registry, &retry)
                 .await
                 .map_err(ParseFailure::into_message)
@@ -351,15 +353,13 @@ async fn parse_video_once(
         .arg("2")
         .kill_on_drop(true);
     binaries::add_javascript_runtime(app, &mut command);
-    let auth_enabled = !request.skip_auth
-        && (request.browser.is_some()
-            || binaries::embedded_cookies_path(app).is_some_and(|path| path.is_file()));
     let _cookies = if request.skip_auth {
         None
     } else {
         binaries::add_authentication(app, &mut command, request.browser.as_deref())
             .map_err(ParseFailure::Message)?
     };
+    let auth_enabled = !request.skip_auth && (_cookies.is_some() || request.browser.is_some());
     command
         .arg(canonical_video_url(request.url.trim()))
         .stdout(Stdio::piped())
@@ -507,6 +507,7 @@ async fn parse_playlist(
     } else {
         binaries::add_authentication(app, &mut command, request.browser.as_deref())?
     };
+    let auth_enabled = !request.skip_auth && (_cookies.is_some() || request.browser.is_some());
     command.arg(playlist_url(request.url.trim()));
     let mut child = command
         .spawn()
@@ -649,10 +650,7 @@ async fn parse_playlist(
         .map_err(|_| "无法获取频道识别状态。".to_string())?;
     let stderr_bytes = stderr_task.await.unwrap_or_default();
     if !status.success() && interruption_message.is_none() {
-        let reason = friendly_error(
-            &String::from_utf8_lossy(&stderr_bytes),
-            request.browser.is_some(),
-        );
+        let reason = friendly_error(&String::from_utf8_lossy(&stderr_bytes), auth_enabled);
         if entries.is_empty() {
             return Err(reason);
         }
@@ -715,9 +713,7 @@ pub async fn parse_media(
     match run(public_request).await {
         Ok(result) => Ok(result),
         Err(public_error) => {
-            let embedded_available =
-                binaries::embedded_cookies_path(app).is_some_and(|path| path.is_file());
-            if request.browser.is_none() && !embedded_available {
+            if request.browser.is_none() && !binaries::has_embedded_session(app) {
                 return Err(public_error);
             }
             if let Some(parse_id) = request.parse_id.as_ref() {

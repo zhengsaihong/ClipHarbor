@@ -6,7 +6,11 @@ mod updater;
 
 use download::TaskRegistry;
 use models::{EnvironmentInfo, ParseRequest, ParseResult, VideoInfo};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    io::Write,
+    sync::atomic::{AtomicBool, Ordering},
+};
+use tauri::webview::Cookie;
 use tauri::{Emitter, Manager};
 
 struct RuntimePreferences {
@@ -25,13 +29,15 @@ async fn open_youtube_login(app: tauri::AppHandle, target_url: String) -> Result
         let _ = window.set_focus();
         return Ok(());
     }
-    let url = url::Url::parse(&target_url)
+    let url = url::Url::parse(target_url.trim())
         .ok()
-        .filter(|url| {
-            url.scheme() == "https"
-                && url
-                    .host_str()
-                    .is_some_and(|host| host == "youtube.com" || host.ends_with(".youtube.com"))
+        .filter(|url| url.scheme() == "https" && parser::validate_youtube_url(url.as_str()).is_ok())
+        .and_then(|url| {
+            if url.host_str() == Some("youtu.be") {
+                url::Url::parse(&parser::canonical_video_url(url.as_str())).ok()
+            } else {
+                Some(url)
+            }
         })
         .unwrap_or_else(|| url::Url::parse("https://www.youtube.com/").expect("valid YouTube URL"));
     let data_directory = app
@@ -44,6 +50,8 @@ async fn open_youtube_login(app: tauri::AppHandle, target_url: String) -> Result
     let script = format!(
         r#"
       (() => {{
+        const host = window.location.hostname;
+        if (host !== 'youtube.com' && !host.endsWith('.youtube.com')) return;
         const install = () => {{
           if (document.getElementById('clipharbor-login-done')) return;
           const button = document.createElement('button');
@@ -82,79 +90,132 @@ async fn finish_youtube_login(app: tauri::AppHandle) -> Result<usize, String> {
     let window = app
         .get_webview_window("youtube-login")
         .ok_or_else(|| "登录窗口尚未打开。".to_string())?;
+    #[cfg(windows)]
     let cookies = window
-        .cookies()
-        .map_err(|_| "无法读取内置浏览器的本地 Cookie。".to_string())?;
-    let youtube_cookies = cookies
-        .into_iter()
-        .filter(|cookie| {
-            cookie.domain().is_some_and(|domain| {
-                domain.contains("youtube.com") || domain.contains("google.com")
-            })
-        })
-        .collect::<Vec<_>>();
-    let logged_in = youtube_cookies.iter().any(|cookie| {
-        matches!(
-            cookie.name(),
-            "SID" | "SAPISID" | "__Secure-1PSID" | "__Secure-3PSID"
-        )
-    });
-    if !logged_in {
-        return Err("尚未检测到 YouTube 登录状态，请在内置窗口登录完成后再点击 ✓。".to_string());
-    }
+        .cookies_for_url(url::Url::parse("https://www.youtube.com/").expect("valid YouTube URL"));
+    #[cfg(not(windows))]
+    let cookies = window.cookies();
+    let cookies = cookies.map_err(|_| "无法读取内置浏览器的本地 Cookie。".to_string())?;
+    let (content, count) = export_youtube_session(&cookies)
+        .ok_or_else(|| "尚未读取到完整的 YouTube 登录状态。请等内置窗口回到 YouTube 并显示账号头像后，再点击 ✓ 登录完成。".to_string())?;
     let path = binaries::embedded_cookies_path(&app)
         .ok_or_else(|| "无法确定 Cookie 保存位置。".to_string())?;
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|_| "无法创建本地登录目录。".to_string())?;
+    let directory = path
+        .parent()
+        .ok_or_else(|| "无法确定 Cookie 保存位置。".to_string())?;
+    tokio::fs::create_dir_all(directory)
+        .await
+        .map_err(|_| "无法创建本地登录目录。".to_string())?;
+    let directory = directory.to_owned();
+    let saved =
+        tokio::task::spawn_blocking(move || persist_youtube_session(&directory, &path, &content))
+            .await;
+    if !matches!(saved, Ok(Ok(()))) {
+        return Err("无法在本机保存登录状态。".to_string());
     }
+    let _ = window.close();
+    Ok(count)
+}
+
+fn persist_youtube_session(
+    directory: &std::path::Path,
+    path: &std::path::Path,
+    content: &str,
+) -> std::io::Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(content.as_bytes())?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn export_youtube_session(cookies: &[Cookie<'_>]) -> Option<(String, usize)> {
+    let now = std::time::SystemTime::now();
     let mut content = "# Netscape HTTP Cookie File\n# ClipHarbor local YouTube session; do not share this file.\n".to_string();
-    for cookie in &youtube_cookies {
-        let raw_domain = cookie.domain().unwrap_or(".youtube.com");
-        let domain = if cookie.http_only().unwrap_or(false) {
-            format!("#HttpOnly_{raw_domain}")
-        } else {
-            raw_domain.to_string()
+    let mut count = 0;
+    for cookie in cookies {
+        // Cookie::domain() removes the leading dot used by Netscape cookie files.
+        let (netscape_domain, include_subdomains) = match cookie.domain() {
+            Some("youtube.com") => (".youtube.com", "TRUE"),
+            Some("www.youtube.com") => ("www.youtube.com", "FALSE"),
+            _ => continue,
         };
-        let include_subdomains = if raw_domain.starts_with('.') {
-            "TRUE"
+        let expiration = cookie.expires_datetime();
+        if expiration.is_some_and(|date| std::time::SystemTime::from(date) <= now) {
+            continue;
+        }
+        let path = cookie.path().unwrap_or("/");
+        let domain = if cookie.http_only().unwrap_or(false) {
+            format!("#HttpOnly_{netscape_domain}")
         } else {
-            "FALSE"
+            netscape_domain.to_string()
         };
         let secure = if cookie.secure().unwrap_or(false) {
             "TRUE"
         } else {
             "FALSE"
         };
-        let expires = cookie
-            .expires_datetime()
-            .map(|date| date.unix_timestamp())
-            .unwrap_or(0);
+        let expires = expiration.map_or(0, |date| date.unix_timestamp());
         content.push_str(&format!(
-            "{domain}\t{include_subdomains}\t{}\t{secure}\t{expires}\t{}\t{}\n",
-            cookie.path().unwrap_or("/"),
+            "{domain}\t{include_subdomains}\t{path}\t{secure}\t{expires}\t{}\t{}\n",
             cookie.name(),
             cookie.value()
         ));
+        count += 1;
     }
-    let mut options = tokio::fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        options.mode(0o600);
+    binaries::valid_youtube_session(&content).then_some((content, count))
+}
+
+#[cfg(test)]
+mod youtube_session_tests {
+    use super::{export_youtube_session, persist_youtube_session, Cookie};
+
+    #[test]
+    fn rejects_a_saved_file_with_an_expired_or_unrelated_login_cookie() {
+        let login = "www.youtube.com\tFALSE\t/\tTRUE\t0\tLOGIN_INFO\ttest\n";
+        for auth in [
+            ".google.com\tTRUE\t/\tTRUE\t0\tSAPISID\ttest\n",
+            ".youtube.com\tTRUE\t/\tTRUE\t1\tSAPISID\ttest\n",
+        ] {
+            assert!(!super::binaries::valid_youtube_session(&format!(
+                "{login}{auth}"
+            )));
+        }
     }
-    let mut file = options
-        .open(&path)
-        .await
-        .map_err(|_| "无法在本机保存登录状态。".to_string())?;
-    use tokio::io::AsyncWriteExt;
-    file.write_all(content.as_bytes())
-        .await
-        .map_err(|_| "无法在本机保存登录状态。".to_string())?;
-    let count = youtube_cookies.len();
-    let _ = window.close();
-    Ok(count)
+
+    #[test]
+    fn requires_current_youtube_authentication_cookies() {
+        let cookies = [
+            Cookie::parse("LOGIN_INFO=test; Domain=.youtube.com; Path=/").unwrap(),
+            Cookie::parse("SAPISID=test; Domain=.google.com; Path=/").unwrap(),
+            Cookie::parse(
+                "SAPISID=test; Domain=.youtube.com; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            )
+            .unwrap(),
+            Cookie::parse("__Secure-3PAPISID=test; Domain=www.youtube.com; Path=/watch").unwrap(),
+        ];
+        assert!(export_youtube_session(&cookies).is_none());
+    }
+
+    #[test]
+    fn exports_youtube_session_as_netscape_cookies() {
+        let cookies = [
+            Cookie::parse("LOGIN_INFO=test; Domain=.youtube.com; Path=/; Secure; HttpOnly")
+                .unwrap(),
+            Cookie::parse("__Secure-3PAPISID=test; Domain=www.youtube.com; Path=/; Secure")
+                .unwrap(),
+            Cookie::parse("SID=test; Domain=.google.com; Path=/").unwrap(),
+        ];
+        let (exported, count) = export_youtube_session(&cookies).unwrap();
+        assert_eq!(count, 2);
+        assert!(exported.contains("#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t0\tLOGIN_INFO\ttest\n"));
+        assert!(exported.contains("www.youtube.com\tFALSE\t/\tTRUE\t0\t__Secure-3PAPISID\ttest\n"));
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("youtube-cookies.txt");
+        std::fs::write(&path, "old session").unwrap();
+        persist_youtube_session(directory.path(), &path, &exported).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), exported);
+    }
 }
 
 #[tauri::command]
