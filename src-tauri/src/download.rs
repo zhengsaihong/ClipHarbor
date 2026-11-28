@@ -87,7 +87,7 @@ async fn terminate_process_tree(pid: u32) {
     }
     #[cfg(windows)]
     {
-        let _ = Command::new("taskkill")
+        let _ = Command::from(binaries::background_command("taskkill"))
             .args(["/PID", &pid.to_string(), "/T", "/F"])
             .status()
             .await;
@@ -485,7 +485,7 @@ async fn transcode_once(
     cancel: Arc<AtomicBool>,
     hardware: bool,
 ) -> Result<(), String> {
-    let mut command = Command::new(ffmpeg);
+    let mut command = Command::from(binaries::background_command(ffmpeg));
     command
         .arg("-y")
         .arg("-i")
@@ -564,7 +564,7 @@ async fn verify_media(
         Some(98.0),
         "正在检查文件编码和音视频完整性…",
     );
-    let output = Command::new(ffprobe)
+    let output = Command::from(binaries::background_command(ffprobe))
         .arg("-v")
         .arg("error")
         .arg("-show_entries")

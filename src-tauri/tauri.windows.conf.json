@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "node scripts/prepare-nsis.mjs"
+  },
+  "bundle": {
+    "externalBin": [],
+    "resources": {
+      "binaries/yt-dlp.exe": "bin/yt-dlp.exe",
+      "binaries/ffmpeg.exe": "bin/ffmpeg.exe",
+      "binaries/ffprobe.exe": "bin/ffprobe.exe",
+      "binaries/deno.exe": "bin/deno.exe"
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "template": "gen/installer.nsi"
+      }
+    }
+  }
+}

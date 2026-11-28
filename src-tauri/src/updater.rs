@@ -106,11 +106,12 @@ async fn save_metadata(path: &Path, metadata: &UpdateMetadata) -> Result<(), Str
 }
 
 async fn executable_version(path: &Path, script: bool) -> Option<String> {
-    let mut command = if script {
-        Command::new(binaries::python_path()?)
+    let command = if script {
+        binaries::background_command(binaries::python_path()?)
     } else {
-        Command::new(path)
+        binaries::background_command(path)
     };
+    let mut command = Command::from(command);
     if script {
         command.arg(path);
     }

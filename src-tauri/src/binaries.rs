@@ -1,10 +1,26 @@
 use crate::models::EnvironmentInfo;
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
 use tauri::Manager;
+
+pub fn background_command(program: impl AsRef<OsStr>) -> Command {
+    let command = Command::new(program);
+    #[cfg(windows)]
+    let command = {
+        use std::os::windows::process::CommandExt;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut command = command;
+        command.creation_flags(CREATE_NO_WINDOW);
+        command
+    };
+    command
+}
 
 fn executable_name(name: &str) -> String {
     if cfg!(windows) {
@@ -65,13 +81,13 @@ pub fn resolve_ytdlp_script(app: &tauri::AppHandle) -> Option<PathBuf> {
 
 pub fn yt_dlp_command(app: &tauri::AppHandle) -> Result<tokio::process::Command, String> {
     if let (Some(python), Some(script)) = (python_path(), resolve_ytdlp_script(app)) {
-        let mut command = tokio::process::Command::new(python);
+        let mut command = background_command(python);
         command.arg(script);
-        return Ok(command);
+        return Ok(command.into());
     }
     let executable = resolve_binary(app, "yt-dlp")
         .ok_or_else(|| "尚未找到本地 yt-dlp。请先运行依赖安装脚本。".to_string())?;
-    Ok(tokio::process::Command::new(executable))
+    Ok(background_command(executable).into())
 }
 
 fn find_prefixed(directory: &Path, name: &str) -> Option<PathBuf> {
@@ -123,6 +139,14 @@ pub fn resolve_binary(app: &tauri::AppHandle, name: &str) -> Option<PathBuf> {
     }
 
     if let Ok(resource_dir) = app.path().resource_dir() {
+        #[cfg(windows)]
+        {
+            let path = resource_dir.join("bin").join(executable_name(name));
+            if is_executable_file(&path) {
+                return Some(path);
+            }
+        }
+        #[cfg(not(windows))]
         for directory in [resource_dir.clone(), resource_dir.join("binaries")] {
             if let Some(path) = find_prefixed(&directory, name) {
                 return Some(path);
@@ -130,6 +154,7 @@ pub fn resolve_binary(app: &tauri::AppHandle, name: &str) -> Option<PathBuf> {
         }
     }
 
+    #[cfg(not(windows))]
     if let Ok(current_executable) = env::current_exe() {
         if let Some(executable_directory) = current_executable.parent() {
             if let Some(path) = find_prefixed(executable_directory, name) {
@@ -154,7 +179,7 @@ pub fn resolve_binary(app: &tauri::AppHandle, name: &str) -> Option<PathBuf> {
 
 pub fn binary_version(path: Option<&Path>, arguments: &[&str]) -> Option<String> {
     let path = path?;
-    let output = Command::new(path).args(arguments).output().ok()?;
+    let output = background_command(path).args(arguments).output().ok()?;
     if !output.status.success() {
         return None;
     }
