@@ -138,11 +138,13 @@ async fn finish_youtube_login(app: tauri::AppHandle) -> Result<usize, String> {
             cookie.value()
         ));
     }
-    let mut file = tokio::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut options = tokio::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        options.mode(0o600);
+    }
+    let mut file = options
         .open(&path)
         .await
         .map_err(|_| "无法在本机保存登录状态。".to_string())?;
