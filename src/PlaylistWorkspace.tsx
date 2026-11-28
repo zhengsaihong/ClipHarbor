@@ -175,7 +175,7 @@ export default function PlaylistWorkspace({
         </div>
         <button className="deck-paste" type="button" onClick={() => void pasteLink()} disabled={parsing}>
           {parsing ? <LoaderCircle className="spin" size={15} /> : <Clipboard size={15} />}
-          {parsing ? "正在解析" : "粘贴链接"}
+          {parsing ? "正在解析" : url.trim() ? "直接解析" : "粘贴链接"}
         </button>
 
         <div className="deck-group">

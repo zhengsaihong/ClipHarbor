@@ -347,17 +347,37 @@ function App() {
 
   async function pasteLink() {
     setError(null);
+    const existing = url.trim();
+    if (existing) {
+      if (running) {
+        setPendingLinks((current) =>
+          current.some((item) => item.url === existing)
+            ? current
+            : [...current, { id: crypto.randomUUID(), url: existing }],
+        );
+      } else {
+        await parse(existing);
+      }
+      return;
+    }
     try {
-      const text = await navigator.clipboard.readText();
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) {
+        document.querySelector<HTMLInputElement>("#video-url")?.focus();
+        return;
+      }
       setUrl(text);
       if (running) {
-        setPendingLinks((current) => current.some((item) => item.url === text.trim()) ? current : [...current, { id: crypto.randomUUID(), url: text.trim() }]);
+        setPendingLinks((current) =>
+          current.some((item) => item.url === text)
+            ? current
+            : [...current, { id: crypto.randomUUID(), url: text }],
+        );
       } else {
         await parse(text);
       }
     } catch {
       document.querySelector<HTMLInputElement>("#video-url")?.focus();
-      setError("无法读取剪贴板，请在输入框中按 Command/Control + V。");
     }
   }
 
@@ -726,7 +746,7 @@ function App() {
             </div>
             <button className="primary paste-button" type="button" onClick={() => void pasteLink()} disabled={parsing}>
               {parsing ? <LoaderCircle className="spin" size={17} /> : <Clipboard size={17} />}
-              {parsing ? "解析中" : running ? "加入列表" : "粘贴并解析"}
+              {parsing ? "解析中" : running ? "加入列表" : url.trim() ? "直接解析" : "粘贴并解析"}
             </button>
           </div>
         )}
