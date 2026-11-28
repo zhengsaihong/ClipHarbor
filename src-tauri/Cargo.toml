@@ -1,9 +1,10 @@
 [package]
 name = "clipharbor"
 version = "0.1.2"
-description = "A private, compatibility-first YouTube desktop downloader"
+description = "A compatibility-first YouTube desktop downloader"
 authors = ["ClipHarbor"]
 edition = "2021"
+license = "MIT"
 
 [lib]
 name = "clipharbor_lib"

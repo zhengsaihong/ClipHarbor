@@ -79,3 +79,9 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --offline -- -D warnings
 ```
 
 完整需求文档见 [`docs/PRD-v1.md`](docs/PRD-v1.md)。
+
+## 许可证
+
+ClipHarbor 自有源码和文档采用 MIT 许可证。[许可证全文](LICENSE)
+
+随项目分发的 yt-dlp、Deno、FFmpeg 和 FFprobe 二进制文件各自遵循上游构建的许可条款。[yt-dlp 许可说明](https://github.com/yt-dlp/yt-dlp#license) · [Deno 许可证](https://github.com/denoland/deno/blob/main/LICENSE.md) · [FFmpeg 许可说明](https://ffmpeg.org/legal.html)
