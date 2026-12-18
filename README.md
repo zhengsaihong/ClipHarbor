@@ -1,6 +1,10 @@
-# ClipHarbor
+<p align="center">
+  <img src="assets/icon.svg" alt="ClipHarbor logo" width="128">
+</p>
 
-ClipHarbor 是一个以 macOS 为主、兼容 Windows 的极简 YouTube 视频与播放列表下载器。它使用 yt-dlp 下载媒体，使用本地 Deno 处理 YouTube 的 JavaScript 校验，并使用 FFmpeg 合并、转换和校验文件。
+<h1 align="center">ClipHarbor</h1>
+
+<p align="center">ClipHarbor 是一个以 macOS 为主、兼容 Windows 的极简 YouTube 视频与播放列表下载器。它使用 yt-dlp 下载媒体，使用本地 Deno 处理 YouTube 的 JavaScript 校验，并使用 FFmpeg 合并、转换和校验文件。</p>
 
 > 请只下载你有权保存的内容，并遵守 YouTube 条款和当地版权规定。
 
