@@ -4,7 +4,28 @@
 
 <h1 align="center">ClipHarbor</h1>
 
-<p align="center">ClipHarbor 是一个以 macOS 为主、兼容 Windows 的极简 YouTube 视频与播放列表下载器。它使用 yt-dlp 下载媒体，使用本地 Deno 处理 YouTube 的 JavaScript 校验，并使用 FFmpeg 合并、转换和校验文件。</p>
+<p align="center">
+  一个兼容 macOS 和 Windows 的 YouTube 视频与播放列表下载器
+</p>
+
+<p align="center">
+  <a href="https://github.com/zhengsaihong/ClipHarbor/releases"><img src="https://img.shields.io/github/v/release/zhengsaihong/ClipHarbor?display_name=tag&style=flat-square&label=release" alt="Latest release"></a>
+  <a href="https://github.com/zhengsaihong/ClipHarbor/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/zhengsaihong/ClipHarbor/release.yml?style=flat-square&label=build" alt="Build status"></a>
+  <a href="https://github.com/zhengsaihong/ClipHarbor/blob/main/LICENSE"><img src="https://img.shields.io/github/license/zhengsaihong/ClipHarbor?style=flat-square" alt="MIT License"></a>
+  <a href="https://github.com/zhengsaihong/ClipHarbor/releases/latest"><img src="https://img.shields.io/badge/macOS%20%7C%20Windows-download-0f766e?style=flat-square" alt="Download for macOS and Windows"></a>
+</p>
+
+<p align="center">
+  yt-dlp · Deno · FFmpeg · Rust · Tauri · React
+</p>
+
+<p align="center">
+  <a href="https://github.com/zhengsaihong/ClipHarbor/releases/latest">下载最新版本</a>
+  ·
+  <a href="https://github.com/zhengsaihong/ClipHarbor/issues">反馈问题</a>
+</p>
+
+<p align="center">ClipHarbor 使用 yt-dlp 下载媒体，使用本地 Deno 处理 YouTube 的 JavaScript 校验，并使用 FFmpeg 合并、转换和校验文件。</p>
 
 > 请只下载你有权保存的内容，并遵守 YouTube 条款和当地版权规定。
 
